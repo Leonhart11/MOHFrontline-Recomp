@@ -53,7 +53,7 @@ def main():
               "-DgGMFE69_recomp_EXPORTS",
               "-Igenerated", "-Igx/include", "-Iabi", "-Iobj"] + pgo
 
-    sources = ["mod/module_export.c"] + ["gx/src/core/" + c for c in CORE] + \
+    sources = ["mod/module_export.c", "mod/mohf_mouse.c", "mod/mohf_prof.c"] + ["gx/src/core/" + c for c in CORE] + \
         sorted(p.replace("\\", "/") for p in glob.glob("generated/chunks/*.c"))
     if len(sources) < 10:
         raise SystemExit("no generated chunks under generated/chunks")
@@ -92,7 +92,7 @@ def main():
     print("  step 2 of 2: optimizing and linking (the longest step; usually 1 to 3 times step 1)", flush=True)
     link_start = time.time()
     p = subprocess.Popen([clang, "-O3", "-flto=thin", *pgo, "-shared", "-o", out,
-                          "-Wl,--thinlto-jobs=%d" % max(1, a.j), "@" + rsp])
+                          "-Wl,--thinlto-jobs=%d" % max(1, a.j), "@" + rsp, "-luser32", "-ldinput8", "-ldxguid"])
     while True:
         try:
             p.wait(60)

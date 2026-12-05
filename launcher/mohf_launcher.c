@@ -187,7 +187,8 @@ static void add_missing_defaults(const wchar_t *src, const wchar_t *dst) {
 /* ------------------------------------------------------------------ settings window */
 
 enum { ID_RES = 100, ID_BACKEND, ID_FULLSCREEN, ID_WIDE, ID_FPS, ID_SKIP, ID_PLAY, ID_QUIT, ID_DISC,
-       ID_REBUILD, ID_OPEN, ID_RESETPAD, ID_AUDIO, ID_MOUSE };
+       ID_REBUILD, ID_OPEN, ID_RESETPAD, ID_AUDIO, ID_MOUSE,
+       ID_DIRECT, ID_MSENS, ID_MSENSVAL, ID_ZSENS, ID_ZSENSVAL, ID_INVX, ID_INVY, ID_SKIPINTRO, ID_FOV, ID_FOVVAL, ID_CROSSHAIR, ID_WHEELZOOM, ID_PROFILE, ID_FRAMEPACE };
 enum { CHOICE_QUIT, CHOICE_PLAY, CHOICE_DISC, CHOICE_REBUILD };
 
 static const wchar_t *res_values[] = { L"640x528", L"1280x1056", L"1920x1584", L"2560x2112" };
@@ -219,6 +220,19 @@ static void check(HWND w, int id, int on) { SendDlgItemMessageW(w, id, BM_SETCHE
 static int checked(HWND w, int id) { return SendDlgItemMessageW(w, id, BM_GETCHECK, 0, 0) == BST_CHECKED; }
 static int mouse_sensitivity(void);
 
+static int slider(HWND w, int id) { return (int)SendDlgItemMessageW(w, id, TBM_GETPOS, 0, 0); }
+/* Shows the current value next to each slider. */
+static void update_labels(HWND w) {
+    wchar_t t[64];
+    swprintf(t, 64, L"%.2f deg per count", slider(w, ID_MSENS) * 0.05);
+    SetDlgItemTextW(w, ID_MSENSVAL, t);
+    swprintf(t, 64, L"%d%% of normal", slider(w, ID_ZSENS));
+    SetDlgItemTextW(w, ID_ZSENSVAL, t);
+    int fov = slider(w, ID_FOV);
+    swprintf(t, 64, fov == 100 ? L"100%% (original)" : L"%d%% of original", fov);
+    SetDlgItemTextW(w, ID_FOVVAL, t);
+}
+
 static void load_settings(HWND w) {
     wchar_t v[64];
     ini_get(cfg_ini, L"Video", L"resolution", L"640x528", v, 64);
@@ -236,6 +250,21 @@ static void load_settings(HWND w) {
     check(w, ID_AUDIO, !ini_bool(game_ini, L"Core", L"DSPHLE", 0));
     SendDlgItemMessageW(w, ID_MOUSE, TBM_SETRANGE, TRUE, MAKELPARAM(1, 10));
     SendDlgItemMessageW(w, ID_MOUSE, TBM_SETPOS, TRUE, mouse_sensitivity());
+    check(w, ID_DIRECT, ini_bool(launcher_ini, L"Launcher", L"DirectMouse", 1));
+    SendDlgItemMessageW(w, ID_MSENS, TBM_SETRANGE, TRUE, MAKELPARAM(1, 40));
+    SendDlgItemMessageW(w, ID_MSENS, TBM_SETPOS, TRUE, GetPrivateProfileIntW(L"Launcher", L"DirectSens", 4, launcher_ini));
+    SendDlgItemMessageW(w, ID_ZSENS, TBM_SETRANGE, TRUE, MAKELPARAM(10, 100));
+    SendDlgItemMessageW(w, ID_ZSENS, TBM_SETPOS, TRUE, GetPrivateProfileIntW(L"Launcher", L"ZoomSens", 50, launcher_ini));
+    check(w, ID_INVX, ini_bool(launcher_ini, L"Launcher", L"InvertX", 0));
+    check(w, ID_INVY, ini_bool(launcher_ini, L"Launcher", L"InvertY", 0));
+    check(w, ID_SKIPINTRO, ini_bool(launcher_ini, L"Launcher", L"SkipIntro", 1));
+    check(w, ID_CROSSHAIR, ini_bool(launcher_ini, L"Launcher", L"Crosshair", 0));
+    check(w, ID_WHEELZOOM, ini_bool(launcher_ini, L"Launcher", L"WheelZoom", 1));
+    check(w, ID_PROFILE, ini_bool(launcher_ini, L"Launcher", L"Profile", 0));
+    check(w, ID_FRAMEPACE, ini_bool(launcher_ini, L"Launcher", L"FramePace", 1));
+    SendDlgItemMessageW(w, ID_FOV, TBM_SETRANGE, TRUE, MAKELPARAM(100, 150));
+    SendDlgItemMessageW(w, ID_FOV, TBM_SETPOS, TRUE, GetPrivateProfileIntW(L"Launcher", L"Fov", 100, launcher_ini));
+    update_labels(w);
 }
 
 static void save_settings(HWND w) {
@@ -252,6 +281,21 @@ static void save_settings(HWND w) {
     WritePrivateProfileStringW(L"Core", L"DSPHLE", checked(w, ID_AUDIO) ? L"False" : L"True", game_ini);
     wchar_t sens[8]; swprintf(sens, 8, L"%d", (int)SendDlgItemMessageW(w, ID_MOUSE, TBM_GETPOS, 0, 0));
     WritePrivateProfileStringW(L"Launcher", L"MouseSensitivity", sens, launcher_ini);
+    wchar_t num[16];
+    WritePrivateProfileStringW(L"Launcher", L"DirectMouse", checked(w, ID_DIRECT) ? L"1" : L"0", launcher_ini);
+    swprintf(num, 16, L"%d", slider(w, ID_MSENS));
+    WritePrivateProfileStringW(L"Launcher", L"DirectSens", num, launcher_ini);
+    swprintf(num, 16, L"%d", slider(w, ID_ZSENS));
+    WritePrivateProfileStringW(L"Launcher", L"ZoomSens", num, launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"InvertX", checked(w, ID_INVX) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"InvertY", checked(w, ID_INVY) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"SkipIntro", checked(w, ID_SKIPINTRO) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"Crosshair", checked(w, ID_CROSSHAIR) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"WheelZoom", checked(w, ID_WHEELZOOM) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"Profile", checked(w, ID_PROFILE) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"FramePace", checked(w, ID_FRAMEPACE) ? L"1" : L"0", launcher_ini);
+    swprintf(num, 16, L"%d", slider(w, ID_FOV));
+    WritePrivateProfileStringW(L"Launcher", L"Fov", num, launcher_ini);
 }
 
 /* Mouse look. Dolphin's `RelativeMouse` input is the mouse movement since the previous controller
@@ -326,6 +370,7 @@ static LRESULT CALLBACK settings_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_RESETPAD: reset_controls(w); return 0;
         }
         break;
+    case WM_HSCROLL: update_labels(w); return 0;
     case WM_CLOSE: g_choice = CHOICE_QUIT; DestroyWindow(w); return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
@@ -347,7 +392,7 @@ static int settings_window(void) {
     wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     RegisterClassW(&wc);
 
-    RECT r = { 0, 0, S(460), S(430) };
+    RECT r = { 0, 0, S(460), S(742) };
     AdjustWindowRect(&r, WS_CAPTION | WS_SYSMENU, FALSE);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     HWND w = CreateWindowExW(0, wc.lpszClassName, TITLE, WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
@@ -371,19 +416,39 @@ static int settings_window(void) {
     add(w, L"BUTTON", L"Show speed in the title bar", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 186, 400, 22, ID_FPS);
     add(w, L"BUTTON", L"Accurate audio (all sound effects; slightly slower)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 210, 400, 22, ID_AUDIO);
 
-    add(w, L"BUTTON", L"Controls", BS_GROUPBOX, 12, 248, 436, 96, -1);
+    add(w, L"BUTTON", L"Controls", BS_GROUPBOX, 12, 248, 436, 218, -1);
     add(w, L"STATIC", L"Controller, or keyboard and mouse (WASD, mouse look, click to fire). See the README.",
         0, 28, 268, 300, 36, -1);
     add(w, L"BUTTON", L"Reset controls", BS_PUSHBUTTON | WS_TABSTOP, 336, 272, 100, 26, ID_RESETPAD);
-    add(w, L"STATIC", L"Mouse sensitivity:", 0, 28, 312, 110, 20, -1);
-    add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 306, 292, 30, ID_MOUSE);
+    add(w, L"BUTTON", L"Direct mouse look (no turn-speed limit; a controller stick does nothing while aiming freely)",
+        BS_AUTOCHECKBOX | WS_TABSTOP | BS_MULTILINE, 28, 308, 410, 34, ID_DIRECT);
+    add(w, L"STATIC", L"Look sensitivity:", 0, 28, 350, 110, 20, -1);
+    add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 344, 190, 30, ID_MSENS);
+    add(w, L"STATIC", L"", 0, 336, 350, 106, 20, ID_MSENSVAL);
+    add(w, L"STATIC", L"Zoom aim:", 0, 28, 382, 110, 20, -1);
+    add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 376, 190, 30, ID_ZSENS);
+    add(w, L"STATIC", L"", 0, 336, 382, 106, 20, ID_ZSENSVAL);
+    add(w, L"BUTTON", L"Invert left/right", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 410, 160, 22, ID_INVX);
+    add(w, L"BUTTON", L"Invert up/down", BS_AUTOCHECKBOX | WS_TABSTOP, 200, 410, 160, 22, ID_INVY);
+    add(w, L"STATIC", L"Stick-style mouse:", 0, 28, 440, 110, 20, -1);
+    add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 434, 292, 30, ID_MOUSE);
+
+    add(w, L"BUTTON", L"View and gameplay", BS_GROUPBOX, 12, 474, 436, 182, -1);
+    add(w, L"BUTTON", L"Skip the intro movies", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 494, 300, 22, ID_SKIPINTRO);
+    add(w, L"STATIC", L"Field of view:", 0, 28, 528, 110, 20, -1);
+    add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 522, 190, 30, ID_FOV);
+    add(w, L"STATIC", L"", 0, 336, 528, 106, 20, ID_FOVVAL);
+    add(w, L"BUTTON", L"Crosshair always visible (not only when zoom aiming)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 556, 410, 22, ID_CROSSHAIR);
+    add(w, L"BUTTON", L"Mouse wheel zooms the scope (Springfield, Gewehr)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 580, 410, 22, ID_WHEELZOOM);
+    add(w, L"BUTTON", L"Record a performance profile (mohf_prof.txt; slows the game a little)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 604, 410, 22, ID_PROFILE);
+    add(w, L"BUTTON", L"Smoother frame rate in heavy scenes (no drop to 30 fps)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 628, 410, 22, ID_FRAMEPACE);
 
     add(w, L"BUTTON", L"Don't show this window (hold Shift when starting to see it again)", BS_AUTOCHECKBOX | WS_TABSTOP,
-        16, 352, 430, 22, ID_SKIP);
-    add(w, L"BUTTON", L"Change disc...", BS_PUSHBUTTON | WS_TABSTOP, 12, 388, 100, 30, ID_DISC);
-    add(w, L"BUTTON", L"Rebuild...", BS_PUSHBUTTON | WS_TABSTOP, 118, 388, 84, 30, ID_REBUILD);
-    add(w, L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 268, 388, 84, 30, ID_QUIT);
-    HWND play = add(w, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 358, 388, 90, 30, ID_PLAY);
+        16, 664, 430, 22, ID_SKIP);
+    add(w, L"BUTTON", L"Change disc...", BS_PUSHBUTTON | WS_TABSTOP, 12, 700, 100, 30, ID_DISC);
+    add(w, L"BUTTON", L"Rebuild...", BS_PUSHBUTTON | WS_TABSTOP, 118, 700, 84, 30, ID_REBUILD);
+    add(w, L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 268, 700, 84, 30, ID_QUIT);
+    HWND play = add(w, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 358, 700, 90, 30, ID_PLAY);
 
     load_settings(w);
     ShowWindow(w, SW_SHOWNORMAL);
@@ -483,6 +548,25 @@ static int play(const wchar_t *args) {
         const int wide = wcscmp(ar, L"0") != 0;
         WritePrivateProfileStringW(L"Settings", L"wideScreenHack", L"False", gfx_ini);
         SetEnvironmentVariableW(L"MOHF_WIDESCREEN", wide ? L"1" : NULL);
+    }
+    /* Direct mouse look, field of view and intro skipping: kit\inject.txt and kit\module-src\mod\mohf_mouse.c
+     * read these environment variables. The launcher's settings are the source of truth. */
+    {
+        wchar_t v[32];
+        SetEnvironmentVariableW(L"MOHF_MOUSE_DIRECT", ini_bool(launcher_ini, L"Launcher", L"DirectMouse", 1) ? L"1" : L"0");
+        swprintf(v, 32, L"%.2f", GetPrivateProfileIntW(L"Launcher", L"DirectSens", 4, launcher_ini) * 0.05);
+        SetEnvironmentVariableW(L"MOHF_MOUSE_SENS", v);
+        swprintf(v, 32, L"%.2f", GetPrivateProfileIntW(L"Launcher", L"ZoomSens", 50, launcher_ini) / 100.0);
+        SetEnvironmentVariableW(L"MOHF_MOUSE_ZOOM", v);
+        SetEnvironmentVariableW(L"MOHF_MOUSE_INVERT_X", ini_bool(launcher_ini, L"Launcher", L"InvertX", 0) ? L"1" : NULL);
+        SetEnvironmentVariableW(L"MOHF_MOUSE_INVERT_Y", ini_bool(launcher_ini, L"Launcher", L"InvertY", 0) ? L"1" : NULL);
+        SetEnvironmentVariableW(L"MOHF_SKIP_INTRO", ini_bool(launcher_ini, L"Launcher", L"SkipIntro", 1) ? L"1" : L"0");
+        SetEnvironmentVariableW(L"MOHF_CROSSHAIR", ini_bool(launcher_ini, L"Launcher", L"Crosshair", 0) ? L"1" : L"0");
+        SetEnvironmentVariableW(L"MOHF_WHEEL_ZOOM", ini_bool(launcher_ini, L"Launcher", L"WheelZoom", 1) ? L"1" : L"0");
+        SetEnvironmentVariableW(L"MOHF_PROFILE", ini_bool(launcher_ini, L"Launcher", L"Profile", 0) ? L"1" : NULL);
+        SetEnvironmentVariableW(L"MOHF_FRAMEPACE", ini_bool(launcher_ini, L"Launcher", L"FramePace", 1) ? L"1" : L"0");
+        swprintf(v, 32, L"%.2f", GetPrivateProfileIntW(L"Launcher", L"Fov", 100, launcher_ini) / 100.0);
+        SetEnvironmentVariableW(L"MOHF_FOV", v);
     }
     BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, dir, &si, &pi);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);

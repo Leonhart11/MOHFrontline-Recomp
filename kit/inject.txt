@@ -7,4 +7,55 @@
 # horizontal tangent is widened by 16:9 / 4:3, so the game itself draws and culls a wider view and
 # Dolphin only has to show the picture at 16:9. Dolphin's widescreen hack widened the picture
 # without the game knowing, so objects near the left and right edges were culled and popped.
-80079E7C { static int dr_ws = -1; if (dr_ws < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_WIDESCREEN"); dr_ws = e && e[0] == '1'; } if (dr_ws) ctx->fpr[1] = atan(tan(ctx->fpr[1]) * (4.0 / 3.0)); }
+#
+# SKIP INTRO MOVIES. The start-up function at 0x80017E80 plays three movies (ealogo, a second logo, intro) between 0x80017F2C and
+# 0x80017FA8; the game itself jumps over that block to 0x80017FAC when the flag byte at 6380(r3) is set. Do the same jump here.
+# On by default; MOHF_SKIP_INTRO=0 (the launcher checkbox) plays the movies again.
+80017F2C { static int dr_si = -1; if (dr_si < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_SKIP_INTRO"); dr_si = !(e && e[0] == '0'); } if (dr_si) goto label_80017FAC; }
+# Frame pacing (on by default; MOHF_FRAMEPACE=0 turns it off): CScreen::Wait normally spins until the frame just flipped is on screen, so a frame that misses a refresh costs a whole extra one
+# (60 -> 30). Instead, skip the spin when at least one refresh has passed since the last Wait (vsync counter -29256(r13) != last -29252(r13)); the game already
+# steps its logic by the refresh count it returns. r29 = r3 is the skipped instruction.
+8001B928 { static int dr_fp = -1; if (dr_fp < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_FRAMEPACE"); dr_fp = !(e && e[0] == '0'); } if (dr_fp && mem_read32(ctx, ctx->gpr[13] - 29256u) != mem_read32(ctx, ctx->gpr[13] - 29252u)) { ctx->gpr[29] = ctx->gpr[3]; goto label_8001B938; } }
+# Frame pacing, CScreen::Flip: before copying the new frame to its frame buffer (GXCopyDisp), wait until the previous flip has reached the screen (flag -29248(r13)
+# cleared by the vblank handler), so the copy never lands in the buffer being shown. Spins like the game's own loop, returning to the dispatcher so time advances.
+8001BACC { static int dr_fp = -1; if (dr_fp < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_FRAMEPACE"); dr_fp = !(e && e[0] == '0'); } if (dr_fp && mem_read8(ctx, ctx->gpr[13] - 29248u) == 1) { if (ctx->downcount <= -(s64)DOLRECOMP_C_LOOP_CYCLE_BUDGET) { ctx->pc = 0x8001BACCu; return; } goto label_8001BACC; } }
+#
+# Hor+ widescreen (above) and FIELD OF VIEW: the hook below scales both half-angle tangents by MOHF_FOV (1.0 = original, 1.25 = wider),
+# set by the launcher.
+80079E7C { static int dr_ws = -1; static double dr_fov = 1.0; if (dr_ws < 0) { extern char* getenv(const char*); extern double atof(const char*); const char* e = getenv("MOHF_WIDESCREEN"); dr_ws = e && e[0] == '1'; const char* fv = getenv("MOHF_FOV"); dr_fov = fv ? atof(fv) : 1.0; if (dr_fov < 0.5 || dr_fov > 3.0) dr_fov = 1.0; } if (dr_ws || dr_fov != 1.0) ctx->fpr[1] = atan(tan(ctx->fpr[1]) * (dr_ws ? (4.0 / 3.0) : 1.0) * dr_fov); if (dr_fov != 1.0) ctx->fpr[2] = atan(tan(ctx->fpr[2]) * dr_fov); }
+# Speed: native versions of three hot matrix routines (about 12% of the CPU thread's work together). Same arithmetic order as the original paired-single code
+# (PSMultMatrix: A(r4) x B(r5) -> r3, 4x4; PSMTXInvXpose: inverse transpose of the 3x3 part of r3 into r4, returns 1 or 0; CMatrix::operator= copies 64 bytes). Set MOHF_NATIVE_MATRIX=0 to turn off.
+8008E9EC { static int dr_nx = -1; if (dr_nx < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATRIX"); dr_nx = !(e && e[0] == '0'); } if (dr_nx) { u8* pd = get_ram_ptr(ctx, ctx->gpr[3], 64, NULL); u8* pa = get_ram_ptr(ctx, ctx->gpr[4], 64, NULL); u8* pb = get_ram_ptr(ctx, ctx->gpr[5], 64, NULL); if (pd && pa && pb) { float A[16], B[16], D[16]; for (int k = 0; k < 16; k++) { u32 u = read_be32(pa + 4 * k); __builtin_memcpy(&A[k], &u, 4); u = read_be32(pb + 4 * k); __builtin_memcpy(&B[k], &u, 4); } for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) D[i * 4 + j] = (((B[j] * A[i * 4] + B[4 + j] * A[i * 4 + 1]) + B[8 + j] * A[i * 4 + 2]) + B[12 + j] * A[i * 4 + 3]); for (int k = 0; k < 16; k++) { u32 u; __builtin_memcpy(&u, &D[k], 4); write_be32(pd + 4 * k, u); } ctx->pc = ctx->lr & ~3u; goto return_dispatch_8008DE80; } } }
+80090B34 { static int dr_nx = -1; if (dr_nx < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATRIX"); dr_nx = !(e && e[0] == '0'); } if (dr_nx) { u8* pd = get_ram_ptr(ctx, ctx->gpr[3], 64, NULL); u8* ps = get_ram_ptr(ctx, ctx->gpr[4], 64, NULL); if (pd && ps) { __builtin_memmove(pd, ps, 64); ctx->pc = ctx->lr & ~3u; goto return_dispatch_8008FE80; } } }
+# Profiler frame hook (CPlayerObject::BeginUpdate, once per frame). Does nothing unless MOHF_PROFILE=1
+800A27F8 { extern void mohf_prof_frame(const volatile unsigned int *pc); mohf_prof_frame(&ctx->pc); }
+# Scope wheel zoom: not scoped here (the weapon has a fixed non-scope field of view), forget the zoom
+800A2C44 { extern void mohf_scope_reset(void); mohf_scope_reset(); }
+# Scope wheel zoom: scoped weapon (class 2: Springfield, Gewehr). f1 = scope field of view; scale it by the wheel zoom
+800A2CA8 { extern float mohf_scope_mul(void); ctx->fpr[1] = (double)((float)ctx->fpr[1] * mohf_scope_mul()); }
+# Scope wheel zoom: not a scope weapon
+800A2CB0 { extern void mohf_scope_reset(void); mohf_scope_reset(); }
+# Scope wheel zoom: not zoom aiming
+800A2CC4 { extern void mohf_scope_reset(void); mohf_scope_reset(); }
+#
+# DIRECT MOUSE LOOK. kit/module-src/mod/mohf_mouse.c reads the mouse (DirectInput) and the hooks below add it straight to the view angles
+# (radians) instead of going through the stick, whose turn rate the game caps. The stick rates are zeroed first, before ShakeCamera is
+# called, so recoil and camera shake still apply.
+# Zoom aim (the crosshair moves inside its limits): rates in 20(r1) yaw and 24(r1) pitch go to the offsets 1052(r31) yaw and 1056(r31) pitch.
+800A38B4 { extern int mohf_mouse_direct(void); if (mohf_mouse_direct() == 1) { mem_write32(ctx, ctx->gpr[1] + 24u, 0u); mem_write32(ctx, ctx->gpr[1] + 20u, 0u); } }
+800A38DC { extern float mohf_mouse_zoom_yaw(void); float dr_zy = mohf_mouse_zoom_yaw(); if (dr_zy != 0.0f) { u32 dr_za = ctx->gpr[31] + 1052u; u32 dr_zb = mem_read32(ctx, dr_za); float dr_zv = 0.0f; memcpy(&dr_zv, &dr_zb, 4); dr_zv += dr_zy; memcpy(&dr_zb, &dr_zv, 4); mem_write32(ctx, dr_za, dr_zb); } }
+800A38EC { extern float mohf_mouse_zoom_pitch(void); float dr_zp = mohf_mouse_zoom_pitch(); if (dr_zp != 0.0f) { u32 dr_qa = ctx->gpr[31] + 1056u; u32 dr_qb = mem_read32(ctx, dr_qa); float dr_qv = 0.0f; memcpy(&dr_qv, &dr_qb, 4); dr_qv += dr_zp; memcpy(&dr_qb, &dr_qv, 4); mem_write32(ctx, dr_qa, dr_qb); } }
+# Free aim (0x800A43A0 is the zoom check): rates in 24(r1) pitch and 20(r1) yaw; 672(r31) pitch and 668(r31) yaw (wrapped at +-2*pi).
+800A43A4 { extern int mohf_mouse_direct(void); if (mohf_mouse_direct() == 1) { mem_write32(ctx, ctx->gpr[1] + 24u, 0u); mem_write32(ctx, ctx->gpr[1] + 20u, 0u); } }
+800A43CC { extern float mohf_mouse_pitch(void); float dr_dp = mohf_mouse_pitch(); if (dr_dp != 0.0f) { u32 dr_pa = ctx->gpr[31] + 672u; u32 dr_pb = mem_read32(ctx, dr_pa); float dr_pv = 0.0f; memcpy(&dr_pv, &dr_pb, 4); dr_pv += dr_dp; memcpy(&dr_pb, &dr_pv, 4); mem_write32(ctx, dr_pa, dr_pb); } }
+800A43DC { extern float mohf_mouse_yaw(void); float dr_dy = mohf_mouse_yaw(); if (dr_dy != 0.0f) { u32 dr_ya = ctx->gpr[31] + 668u; u32 dr_yb = mem_read32(ctx, dr_ya); float dr_yv = 0.0f; memcpy(&dr_yv, &dr_yb, 4); dr_yv += dr_dy; memcpy(&dr_yb, &dr_yv, 4); mem_write32(ctx, dr_ya, dr_yb); } }
+# Crosshair always visible (free aim too): the draw code tests CShellMenu::GetCrosshairStatus in r3 here
+800A53E0 { static int dr_ch = -1; if (dr_ch < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_CROSSHAIR"); dr_ch = e && e[0] == '1'; } if (dr_ch) ctx->gpr[3] = 1u; }
+# Speed: PROFILE_UPDATE is the game's built-in debug profiler (min/max over 300 samples for 31 timers, every frame). It only feeds a debug display, and it was
+# about 12% of the CPU thread's real work in the profile. Return at once. Set MOHF_KEEP_DEBUGPROF=1 to run it.
+800F3578 { static int dr_dp = -1; if (dr_dp < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_KEEP_DEBUGPROF"); dr_dp = !(e && e[0] == '1'); } if (dr_dp) { ctx->pc = ctx->lr & ~3u; goto return_dispatch_800F2E80; } }
+80116BDC { static int dr_nx = -1; if (dr_nx < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATRIX"); dr_nx = !(e && e[0] == '0'); } if (dr_nx) { u8* ps = get_ram_ptr(ctx, ctx->gpr[3], 40, NULL); u8* pd = get_ram_ptr(ctx, ctx->gpr[4], 48, NULL); if (ps && pd) { static const int off[9] = { 0, 4, 8, 16, 20, 24, 32, 36, 40 }; float m[9]; for (int k = 0; k < 9; k++) { u32 u = read_be32(ps + off[k]); __builtin_memcpy(&m[k], &u, 4); } float a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8]; float c00 = e * i - f * h, c01 = f * g - d * i, c02 = d * h - e * g, c10 = c * h - b * i, c11 = a * i - c * g, c12 = b * g - a * h, c20 = b * f - c * e, c21 = c * d - a * f, c22 = a * e - b * d; float det = a * c00 + d * c10 + g * c20; if (det == 0.0f) { ctx->gpr[3] = 0; } else { float s = 1.0f / det; float o[12] = { c00 * s, c01 * s, c02 * s, 0.0f, c10 * s, c11 * s, c12 * s, 0.0f, c20 * s, c21 * s, c22 * s, 0.0f }; for (int k = 0; k < 12; k++) { u32 u; __builtin_memcpy(&u, &o[k], 4); write_be32(pd + 4 * k, u); } ctx->gpr[3] = 1; } ctx->pc = ctx->lr & ~3u; goto return_dispatch_80115E80; } } }
+# Speed: the game's software cos() and sin() (fdlibm, with __ieee754_rem_pio2 and __kernel_cos/sin) were about 7% of the game code's work. Use the host's math instead.
+# double cos(double): argument and result in f1. Set MOHF_NATIVE_MATH=0 to run the game's own versions.
+80143228 { static int dr_nm = -1; if (dr_nm < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATH"); dr_nm = !(e && e[0] == '0'); } if (dr_nm) { ctx->fpr[1] = cos(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; goto return_dispatch_80142E80; } }
+80143790 { static int dr_nm = -1; if (dr_nm < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATH"); dr_nm = !(e && e[0] == '0'); } if (dr_nm) { ctx->fpr[1] = sin(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; goto return_dispatch_80142E80; } }
