@@ -16,6 +16,12 @@ A native Windows build of **Medal of Honor: Frontline** (GameCube, USA), made fr
 > shown); settings and saves are kept. If anything still pops in, or it runs poorly for you, please say what
 > CPU and GPU you have.
 
+> **Running a little slow, or glitchy sound with Accurate audio?** Both come from the game running below full
+> speed on your PC. With Accurate audio on, the sound is stretched to keep its normal pitch below 100%, and that
+> stretching is what sounds glitchy. Tick "Show speed in the title bar" in the settings window to see your speed.
+> On an AMD Radeon card, try Graphics: Vulkan, because Direct3D 11 is often slower on AMD drivers. Unticking
+> Accurate audio gives a few percent more speed, but it drops some sound effects. More speed work is in progress.
+
 The game's program is statically recompiled to C with [DolRecomp](https://github.com/ExpansionPak/DolRecomp)
 and compiled on your PC into a native module. That module runs on
 [ModernGekko](https://github.com/ExpansionPak/ModernGekko), a runtime built on Dolphin's hardware emulation
