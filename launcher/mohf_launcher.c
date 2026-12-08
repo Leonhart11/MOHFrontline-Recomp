@@ -188,7 +188,7 @@ static void add_missing_defaults(const wchar_t *src, const wchar_t *dst) {
 
 enum { ID_RES = 100, ID_BACKEND, ID_FULLSCREEN, ID_WIDE, ID_FPS, ID_SKIP, ID_PLAY, ID_QUIT, ID_DISC,
        ID_REBUILD, ID_OPEN, ID_RESETPAD, ID_AUDIO, ID_MOUSE,
-       ID_DIRECT, ID_MSENS, ID_MSENSVAL, ID_ZSENS, ID_ZSENSVAL, ID_INVX, ID_INVY, ID_SKIPINTRO, ID_FOV, ID_FOVVAL, ID_CROSSHAIR, ID_WHEELZOOM, ID_PROFILE, ID_FRAMEPACE };
+       ID_DIRECT, ID_MSENS, ID_MSENSVAL, ID_ZSENS, ID_ZSENSVAL, ID_INVX, ID_INVY, ID_SKIPINTRO, ID_FOV, ID_FOVVAL, ID_CROSSHAIR, ID_WHEELZOOM, ID_PROFILE, ID_FRAMEPACE, ID_UNCAP, ID_VSYNC };
 enum { CHOICE_QUIT, CHOICE_PLAY, CHOICE_DISC, CHOICE_REBUILD };
 
 static const wchar_t *res_values[] = { L"640x528", L"1280x1056", L"1920x1584", L"2560x2112" };
@@ -262,6 +262,8 @@ static void load_settings(HWND w) {
     check(w, ID_WHEELZOOM, ini_bool(launcher_ini, L"Launcher", L"WheelZoom", 1));
     check(w, ID_PROFILE, ini_bool(launcher_ini, L"Launcher", L"Profile", 0));
     check(w, ID_FRAMEPACE, ini_bool(launcher_ini, L"Launcher", L"FramePace", 1));
+    check(w, ID_UNCAP, ini_bool(launcher_ini, L"Launcher", L"Uncapped", 0));
+    check(w, ID_VSYNC, ini_bool(launcher_ini, L"Launcher", L"VSync", 1));
     SendDlgItemMessageW(w, ID_FOV, TBM_SETRANGE, TRUE, MAKELPARAM(100, 150));
     SendDlgItemMessageW(w, ID_FOV, TBM_SETPOS, TRUE, GetPrivateProfileIntW(L"Launcher", L"Fov", 100, launcher_ini));
     update_labels(w);
@@ -294,6 +296,8 @@ static void save_settings(HWND w) {
     WritePrivateProfileStringW(L"Launcher", L"WheelZoom", checked(w, ID_WHEELZOOM) ? L"1" : L"0", launcher_ini);
     WritePrivateProfileStringW(L"Launcher", L"Profile", checked(w, ID_PROFILE) ? L"1" : L"0", launcher_ini);
     WritePrivateProfileStringW(L"Launcher", L"FramePace", checked(w, ID_FRAMEPACE) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"Uncapped", checked(w, ID_UNCAP) ? L"1" : L"0", launcher_ini);
+    WritePrivateProfileStringW(L"Launcher", L"VSync", checked(w, ID_VSYNC) ? L"1" : L"0", launcher_ini);
     swprintf(num, 16, L"%d", slider(w, ID_FOV));
     WritePrivateProfileStringW(L"Launcher", L"Fov", num, launcher_ini);
 }
@@ -392,7 +396,7 @@ static int settings_window(void) {
     wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     RegisterClassW(&wc);
 
-    RECT r = { 0, 0, S(460), S(742) };
+    RECT r = { 0, 0, S(460), S(790) };
     AdjustWindowRect(&r, WS_CAPTION | WS_SYSMENU, FALSE);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     HWND w = CreateWindowExW(0, wc.lpszClassName, TITLE, WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
@@ -433,7 +437,7 @@ static int settings_window(void) {
     add(w, L"STATIC", L"Stick-style mouse:", 0, 28, 440, 110, 20, -1);
     add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 434, 292, 30, ID_MOUSE);
 
-    add(w, L"BUTTON", L"View and gameplay", BS_GROUPBOX, 12, 474, 436, 182, -1);
+    add(w, L"BUTTON", L"View and gameplay", BS_GROUPBOX, 12, 474, 436, 230, -1);
     add(w, L"BUTTON", L"Skip the intro movies", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 494, 300, 22, ID_SKIPINTRO);
     add(w, L"STATIC", L"Field of view:", 0, 28, 528, 110, 20, -1);
     add(w, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 140, 522, 190, 30, ID_FOV);
@@ -442,13 +446,15 @@ static int settings_window(void) {
     add(w, L"BUTTON", L"Mouse wheel zooms the scope (Springfield, Gewehr)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 580, 410, 22, ID_WHEELZOOM);
     add(w, L"BUTTON", L"Record a performance profile (mohf_prof.txt; slows the game a little)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 604, 410, 22, ID_PROFILE);
     add(w, L"BUTTON", L"Smoother frame rate in heavy scenes (no drop to 30 fps)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 628, 410, 22, ID_FRAMEPACE);
+    add(w, L"BUTTON", L"Uncapped frame rate, up to your monitor's refresh rate (experimental)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 652, 410, 22, ID_UNCAP);
+    add(w, L"BUTTON", L"VSync (no screen tearing)", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 676, 410, 22, ID_VSYNC);
 
     add(w, L"BUTTON", L"Don't show this window (hold Shift when starting to see it again)", BS_AUTOCHECKBOX | WS_TABSTOP,
-        16, 664, 430, 22, ID_SKIP);
-    add(w, L"BUTTON", L"Change disc...", BS_PUSHBUTTON | WS_TABSTOP, 12, 700, 100, 30, ID_DISC);
-    add(w, L"BUTTON", L"Rebuild...", BS_PUSHBUTTON | WS_TABSTOP, 118, 700, 84, 30, ID_REBUILD);
-    add(w, L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 268, 700, 84, 30, ID_QUIT);
-    HWND play = add(w, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 358, 700, 90, 30, ID_PLAY);
+        16, 712, 430, 22, ID_SKIP);
+    add(w, L"BUTTON", L"Change disc...", BS_PUSHBUTTON | WS_TABSTOP, 12, 748, 100, 30, ID_DISC);
+    add(w, L"BUTTON", L"Rebuild...", BS_PUSHBUTTON | WS_TABSTOP, 118, 748, 84, 30, ID_REBUILD);
+    add(w, L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 268, 748, 84, 30, ID_QUIT);
+    HWND play = add(w, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 358, 748, 90, 30, ID_PLAY);
 
     load_settings(w);
     ShowWindow(w, SW_SHOWNORMAL);
@@ -565,6 +571,27 @@ static int play(const wchar_t *args) {
         SetEnvironmentVariableW(L"MOHF_WHEEL_ZOOM", ini_bool(launcher_ini, L"Launcher", L"WheelZoom", 1) ? L"1" : L"0");
         SetEnvironmentVariableW(L"MOHF_PROFILE", ini_bool(launcher_ini, L"Launcher", L"Profile", 0) ? L"1" : NULL);
         SetEnvironmentVariableW(L"MOHF_FRAMEPACE", ini_bool(launcher_ini, L"Launcher", L"FramePace", 1) ? L"1" : L"0");
+        /* Uncapped frame rate (kit/module-src/mod/mohf_frame.c): frames are shown as they are copied out
+         * (immediate XFB) and the emulated CPU runs faster so more frames fit. Kept in the game's own ini. */
+        const int uncap = ini_bool(launcher_ini, L"Launcher", L"Uncapped", 0);
+        SetEnvironmentVariableW(L"MOHF_UNCAP", uncap ? L"1" : L"0");
+        WritePrivateProfileStringW(L"Video_Hacks", L"ImmediateXFBEnable", uncap ? L"True" : L"False", game_ini);
+        WritePrivateProfileStringW(L"Core", L"OverclockEnable", uncap ? L"True" : L"False", game_ini);
+        { wchar_t oc[16]; ini_get(launcher_ini, L"Launcher", L"UncapOverclock", L"1", oc, 16); WritePrivateProfileStringW(L"Core", L"Overclock", uncap ? oc : L"1", game_ini); SetEnvironmentVariableW(L"MOHF_UNCAP_OC", oc); }
+        /* The audio DSP stays on the CPU thread (faster, see DspInline below). Running it on its own thread in
+         * uncapped mode left the sound distorted from the second mission on, until the game was restarted.
+         * UncapDSPThread=1 brings the thread back for testing. */
+        WritePrivateProfileStringW(L"DSP", L"DSPThread", (uncap && ini_bool(launcher_ini, L"Launcher", L"UncapDSPThread", 0)) ? L"True" : L"False", game_ini);
+        /* UncapTimeSync=0 turns off the uncapped time sync (mohf_frame.c), for testing. */
+        SetEnvironmentVariableW(L"MOHF_UNCAP_TIMESYNC", ini_bool(launcher_ini, L"Launcher", L"UncapTimeSync", 1) ? L"1" : L"0");
+        /* A bigger audio buffer rides out the moments the emulator dips below full speed (uncapped only). */
+        WritePrivateProfileStringW(L"Core", L"AudioBufferSize", uncap ? L"120" : NULL, game_ini);
+        /* The in-game settings window (F10) saves its changes here. */
+        SetEnvironmentVariableW(L"MOHF_LAUNCHER_INI", launcher_ini);
+        /* VSync: no tearing (the frame cap in uncapped mode is the monitor's refresh rate, so it costs little). */
+        WritePrivateProfileStringW(L"Hardware", L"VSync", ini_bool(launcher_ini, L"Launcher", L"VSync", 1) ? L"True" : L"False", gfx_ini);
+        wchar_t mf[16]; ini_get(launcher_ini, L"Launcher", L"MaxFps", L"", mf, 16);
+        SetEnvironmentVariableW(L"MOHF_MAX_FPS", mf[0] ? mf : NULL);
         swprintf(v, 32, L"%.2f", GetPrivateProfileIntW(L"Launcher", L"Fov", 100, launcher_ini) / 100.0);
         SetEnvironmentVariableW(L"MOHF_FOV", v);
     }

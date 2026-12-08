@@ -27,11 +27,12 @@
 #include <dinput.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
-static volatile LONG g_dx, g_dy, g_wheel;
+static volatile LONG g_dx, g_dy, g_wheel, g_wheel_seen;
+static int g_log_lines;
 static int g_wheel_on = 1;
 static float g_wheel_sign = 1.0f;   /* scroll up -> zoom in */
-static float g_scope_mul = 1.0f;    /* wheel scope zoom: 1 = the weapon's own scope, smaller = closer */
 static volatile LONG g_started;
 static LARGE_INTEGER g_freq, g_last_take;
 static float g_yaw_cache;
@@ -45,6 +46,7 @@ static float g_pitch_sign = 1.0f;   /* mouse up (negative dy) -> look up (checke
 
 static void mohf_log(const char *msg, long code)
 {
+    if (g_log_lines++ > 200) return;
     FILE *f = fopen("mohf_mouse.log", "a");
     if (f) { fprintf(f, "%s (0x%lx)\n", msg, code); fclose(f); }
 }
@@ -94,10 +96,12 @@ static DWORD WINAPI mohf_thread(LPVOID unused)
             DWORD pid = 0;
             HWND fg = GetForegroundWindow();
             if (fg) GetWindowThreadProcessId(fg, &pid);
-            if (pid == GetCurrentProcessId()) {   /* only while the game is the active window */
+            extern HWND mohf_settings_hwnd(void);
+            if (pid == GetCurrentProcessId() && fg != mohf_settings_hwnd()) {   /* only while the game is the active window */
                 if (g_direct == 1) InterlockedExchangeAdd(&g_dx, st.lX);
                 if (g_direct == 1) InterlockedExchangeAdd(&g_dy, st.lY);
                 InterlockedExchangeAdd(&g_wheel, st.lZ);
+                if (st.lZ != 0) InterlockedExchange(&g_wheel_seen, 1);
             }
         }
         Sleep(1);
@@ -135,33 +139,63 @@ static void mohf_init(void)
     }
 }
 
-/* Scope zoom with the mouse wheel (Springfield, Gewehr). Called from the hooks at the scope's
- * field-of-view update. Returns the factor to multiply the weapon's scope field of view by
- * (1.0 = unchanged). Each wheel notch changes the zoom by about 20%. */
-float mohf_scope_mul(void)
+/* Scope zoom with the mouse wheel (scoped rifles only). Called every frame while in scope view, with the
+ * scope's field of view (the same value the game's own 1 / 2 zoom keys change, 5..35 degrees). Each wheel
+ * notch zooms about 20% in or out. Scrolling outside scope view is dropped. */
+static float g_wheel_rem;
+
+float mohf_scope_wheel(float fov)
 {
     if (g_direct < 0) mohf_init();
-    if (!g_wheel_on) return 1.0f;
     LONG w = InterlockedExchange(&g_wheel, 0);
-    if (w != 0) {
-        float notches = (float)w / 120.0f * g_wheel_sign;     /* positive = zoom in */
-        float m = g_scope_mul;
-        while (notches >= 1.0f)  { m *= 0.8f;  notches -= 1.0f; }
-        while (notches <= -1.0f) { m *= 1.25f; notches += 1.0f; }
-        if (m < 0.25f) m = 0.25f;
-        if (m > 1.0f)  m = 1.0f;
-        g_scope_mul = m;
-    }
-    return g_scope_mul;
+    static ULONGLONG last_call;
+    ULONGLONG now_ms = GetTickCount64();
+    if (now_ms - last_call > 250) { w = 0; g_wheel_rem = 0.0f; }
+    last_call = now_ms;
+    if (!g_wheel_on || w == 0 || !(fov > 0.5f)) return fov;
+    float notches = g_wheel_rem + (float)w / 120.0f * g_wheel_sign;   /* positive = zoom in */
+    float f = fov;
+    while (notches >= 1.0f)  { f *= 0.8f;  notches -= 1.0f; }
+    while (notches <= -1.0f) { f *= 1.25f; notches += 1.0f; }
+    g_wheel_rem = notches;
+    if (f < 5.0f) f = 5.0f;
+    if (f > 35.0f) f = 35.0f;
+    if (f != fov) mohf_log("scope: wheel zoom, field of view x100", (long)(f * 100.0f));
+    return f;
 }
 
-/* Called while not scoped: forget the wheel zoom and drop any scrolling done meanwhile. */
-void mohf_scope_reset(void)
+/* Diagnostics for the scope zoom: logs the weapon's zoom class each time it changes while aiming, and
+ * whether the mouse wheel reaches the game at all. */
+void mohf_scope_debug(unsigned int cls)
 {
-    if (g_direct < 0) mohf_init();
-    g_scope_mul = 1.0f;
-    InterlockedExchange(&g_wheel, 0);
+    static unsigned int last = 0xFFFFFFFFu;
+    if (cls != last) { last = cls; mohf_log("scope: aiming, weapon zoom class", (long)cls); }
+    if (InterlockedExchange(&g_wheel_seen, 0)) mohf_log("scope: mouse wheel moved", 0);
 }
+
+/* Look sensitivity follows the zoom: scale by the current field of view (degrees, 1068(player)) against
+ * the game's normal 35, so a scope at 5 degrees turns 7x slower and the view moves the same distance on
+ * screen per mouse count at any magnification. */
+float mohf_fov_scale(float fov)
+{
+    if (!(fov > 0.5f && fov < 170.0f)) return 1.0f;
+    const float k = 3.14159265f / 360.0f;
+    float s = tanf(fov * k) / tanf(35.0f * k);
+    if (s < 0.02f) s = 0.02f;
+    if (s > 1.5f) s = 1.5f;
+    return s;
+}
+
+/* Live settings (the in-game settings window, kit/module-src/mod/mohf_settings.c). */
+float mohf_get_sens(void) { if (g_direct < 0) mohf_init(); return g_rad_per_count * 180.0f / 3.14159265f; }
+void mohf_set_sens(float deg) { g_rad_per_count = deg * 3.14159265f / 180.0f; }
+float mohf_get_zoom(void) { if (g_direct < 0) mohf_init(); return g_zoom; }
+void mohf_set_zoom(float z) { g_zoom = z; }
+int mohf_get_invert_x(void) { if (g_direct < 0) mohf_init(); return g_yaw_sign > 0.0f; }
+int mohf_get_invert_y(void) { if (g_direct < 0) mohf_init(); return g_pitch_sign < 0.0f; }
+void mohf_set_invert(int x, int y) { g_yaw_sign = x ? 1.0f : -1.0f; g_pitch_sign = y ? -1.0f : 1.0f; }
+int mohf_get_wheel(void) { if (g_direct < 0) mohf_init(); return g_wheel_on; }
+void mohf_set_wheel(int on) { g_wheel_on = on; }
 
 /* 1 when direct mouse look is on. Cheap: called every frame from the injected hook. */
 int mohf_mouse_direct(void)
@@ -221,8 +255,9 @@ float mohf_mouse_zoom_pitch(void)
 
 #else  /* not Windows: direct mouse look unavailable */
 int mohf_mouse_direct(void) { return 0; }
-float mohf_scope_mul(void) { return 1.0f; }
-void mohf_scope_reset(void) { }
+float mohf_scope_wheel(float fov) { return fov; }
+void mohf_scope_debug(unsigned int cls) { (void)cls; }
+float mohf_fov_scale(float fov) { (void)fov; return 1.0f; }
 float mohf_mouse_pitch(void) { return 0.0f; }
 float mohf_mouse_yaw(void) { return 0.0f; }
 float mohf_mouse_zoom_yaw(void) { return 0.0f; }
