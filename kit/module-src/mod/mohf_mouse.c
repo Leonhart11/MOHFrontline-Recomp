@@ -207,10 +207,12 @@ int mohf_mouse_direct(void)
 /* Takes the mouse movement collected since the last call and returns it as yaw and pitch changes in
  * radians, times `scale`. Movement that piled up while the game was not asking (paused, a menu) is
  * dropped, so the view never jumps when play resumes. */
+volatile long mohf_mouse_suspended;   /* set by the native runtime while its settings screen is open */
 static void mohf_take_frame(float scale, float *yaw, float *pitch)
 {
     LONG dx = InterlockedExchange(&g_dx, 0);
     LONG dy = InterlockedExchange(&g_dy, 0);
+    if (mohf_mouse_suspended) { dx = 0; dy = 0; }
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     double gap = (double)(now.QuadPart - g_last_take.QuadPart) / (double)g_freq.QuadPart;

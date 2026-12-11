@@ -1,0 +1,10 @@
+CC=gcc
+CFLAGS=-O1 -w -std=gnu11 -fno-strict-aliasing '-DDOLRECOMP_CPU_HEADER="core/cpu.h"' -DMODULE_GAME_ID=\"GMFE69\" -Igenerated -Igx/include -Iabi -Iobj
+CHUNKS=$(wildcard generated/chunks/*.c)
+COBJ=$(patsubst generated/chunks/%.c,obj/%.o,$(CHUNKS))
+CORE=$(patsubst gx/src/core/%.c,obj/core_%.o,$(wildcard gx/src/core/*.c))
+all: $(COBJ) $(CORE)
+obj/%.o: generated/chunks/%.c
+	$(CC) $(CFLAGS) -c $< -o $@
+obj/core_%.o: gx/src/core/%.c
+	$(CC) $(CFLAGS) -c $< -o $@

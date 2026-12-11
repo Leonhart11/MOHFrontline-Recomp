@@ -18,8 +18,14 @@ static int g_ws, g_cross;
 static void settings_init(void);
 
 double mohf_fov(void) { if (!g_init) settings_init(); return g_fov; }
-int mohf_widescreen(void) { if (!g_init) settings_init(); return g_ws; }
+volatile int mohf_ws_off;   /* the native runtime: the front-end menus are made for 4:3 and stay 4:3 */
+int mohf_widescreen(void) { if (!g_init) settings_init(); return g_ws && !mohf_ws_off; }
+int mohf_widescreen_setting(void) { if (!g_init) settings_init(); return g_ws; }
 int mohf_crosshair(void) { if (!g_init) settings_init(); return g_cross; }
+/* setters for the native runtime's in-game settings screen (native/host/menu.c) */
+void mohf_set_fov(double f) { if (!g_init) settings_init(); if (f >= 0.5 && f <= 3.0) g_fov = f; }
+void mohf_set_widescreen(int on) { if (!g_init) settings_init(); g_ws = on != 0; }
+void mohf_set_crosshair(int on) { if (!g_init) settings_init(); g_cross = on != 0; }
 
 #ifdef _WIN32
 #ifndef _WIN32_WINNT

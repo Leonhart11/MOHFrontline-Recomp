@@ -1,0 +1,82 @@
+# Native host hooks (applied by apply_inject.py on top of the generated chunks).
+# Text the game draws: CFont::DrawTextCentered(this, y, text), CFont::DrawText(this, x, y, text). The host logs it in headless
+# runs, and hides the memory card wait messages while it runs through them (host_text).
+8007CDB0 { extern int host_text(CPUState*, unsigned int); if (host_text(ctx, ctx->gpr[4])) { ctx->pc = ctx->lr & ~3u; return; } }
+8007CF50 { extern int host_text(CPUState*, unsigned int); if (host_text(ctx, ctx->gpr[4])) { ctx->pc = ctx->lr & ~3u; return; } }
+# Count music/stream blocks handed to the EA-XA decoder (debugging audio).
+80168A28 { extern void host_count(int); host_count(0); }
+# HQ music: the EA-XA decoder writes its predictor history to out[-2]/out[-1] (80168828), over the resampler's
+# last input samples, which are the soundtrack's while it plays; put them back (mohf_music.c, the crackle).
+80168A60 { extern void mohf_music_pre(unsigned int, unsigned int, unsigned int); unsigned int o_ = mem_read32(ctx, ctx->gpr[4]); mohf_music_pre(ctx->gpr[3], mem_read32(ctx, o_ - 8u), mem_read32(ctx, o_ - 4u)); }
+80168E80 { extern int mohf_music_fixpre(unsigned int, unsigned int *, unsigned int *); unsigned int a_[2], o_[2]; int n_ = mohf_music_fixpre(ctx->gpr[28], a_, o_); for (int i_ = 0; i_ < n_; i_++) if (mem_read32(ctx, a_[i_]) != o_[i_]) mem_write32(ctx, a_[i_], o_[i_]); }
+# Data/instruction cache maintenance does nothing here (memory is always coherent with the "hardware"), and the
+# generated code leaves to the host after every dcbf/dcbst/dcbi/icbi, i.e. once per 32 bytes: return at once.
+80111850 { ctx->pc = ctx->lr & ~3u; return; }
+80111880 { ctx->pc = ctx->lr & ~3u; return; }
+801118B4 { ctx->pc = ctx->lr & ~3u; return; }
+801118E8 { ctx->pc = ctx->lr & ~3u; return; }
+80111918 { ctx->pc = ctx->lr & ~3u; return; }
+80111948 { ctx->pc = ctx->lr & ~3u; return; }
+# CAIObject::UpdateTargetPosition steps the remaining time (f2) down to zero; a NaN or huge value (seen when
+# shooting from the MG turret near the end of D-Day) never reaches zero and the game froze. End the loop then.
+8004E610 { double r_ = ctx->fpr[2]; if (r_ != r_ || r_ > 1.0e4 || r_ < -1.0e4) ctx->fpr[2] = 0.0; }
+# The game's math library (Metrowerks MSL, double precision) runs as emulated PowerPC code: a sin or cos is a few
+# hundred instructions, and particle systems call both for every rotated particle. Use the PC's math library.
+80143790 { ctx->fpr[1] = sin(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+80143228 { ctx->fpr[1] = cos(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+80143868 { ctx->fpr[1] = tan(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+80143000 { ctx->fpr[1] = atan(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+801438E0 { ctx->fpr[1] = acos(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+80143900 { ctx->fpr[1] = asin(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+80143920 { ctx->fpr[1] = atan2(ctx->fpr[1], ctx->fpr[2]); ctx->pc = ctx->lr & ~3u; return; }
+80143940 { ctx->fpr[1] = fmod(ctx->fpr[1], ctx->fpr[2]); ctx->pc = ctx->lr & ~3u; return; }
+80143960 { ctx->fpr[1] = pow(ctx->fpr[1], ctx->fpr[2]); ctx->pc = ctx->lr & ~3u; return; }
+801432FC { ctx->fpr[1] = floor(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; return; }
+# Test hook (MOHF_TEST_SAVE=<seconds>): once, at that time, CScreen::Flip first calls CShellMenu::MemoryCardSaveGame(menu,
+# port 0, save 1, name) the way the menu scripts save (GameMessage, 8008DC98), then runs as usual.
+8001BA5C { extern int host_test_save(CPUState *); if (host_test_save(ctx)) return; }
+# The game's debug prints (a printf at 80018C88, OSReport): to the log with MOHF_REPORT=1.
+80018C88 { extern void host_report(CPUState *); host_report(ctx); }
+80112520 { extern void host_report(CPUState *); host_report(ctx); }
+# UI tracing (MOHF_UILOG=1): screen loads/activations and control focus in the game's UIS menu system.
+80088770 { extern void host_uilog(CPUState *, int); host_uilog(ctx, 0); }
+8008825C { extern void host_uilog(CPUState *, int); host_uilog(ctx, 1); }
+80087B50 { extern void host_uilog(CPUState *, int); host_uilog(ctx, 2); }
+80087CF4 { extern void host_uilog(CPUState *, int); host_uilog(ctx, 3); }
+800889A0 { extern void host_uilog(CPUState *, int); host_uilog(ctx, 4); }
+80088120 { extern void host_uilog(CPUState *, int); host_uilog(ctx, 5); }
+# Culling (PC settings): CScene::Draw builds the view frustum used to skip objects (CFrustum::Set, camera in r30) here. Widen its side planes a little
+# beyond the picture (more with widescreen) so things at the screen edges are not dropped early, and push its far plane out by the draw distance
+# setting. Only the culling planes change: the picture's projection is built from the same camera fields elsewhere and is restored right after.
+800DA718 { extern void host_cull_begin(CPUState*, unsigned int); host_cull_begin(ctx, ctx->gpr[30]); }
+800DA71C { extern void host_cull_end(CPUState*, unsigned int); host_cull_end(ctx, ctx->gpr[30]); }
+# Gameplay detection (input: the mouse cursor shows only in menus): CPlayerObject::BeginUpdate runs once per frame while the player is live
+800A27F8 { extern void host_player_tick(void); host_player_tick(); }
+# Uncapped: the enemy AI (CAISoldierObject::Update, CAITankObject::Update: seeing, deciding, aiming) was written for 60 updates a second.
+# At 144 fps it decided 2.4 times as often and reacted too quickly. Run it on frames that cross a 1/60 s tick only, with the
+# whole ticks crossed as its step (as many updates per second as at 60 fps); movement and animation still run every frame.
+8004F8CC { extern int mohf_uncap_active(void); extern unsigned int mohf_uncap_ticks(void); if (mohf_uncap_active()) { unsigned int t_ = mohf_uncap_ticks(); if (!t_) { ctx->pc = ctx->lr & ~3u; return; } ctx->fpr[1] = (double)t_; } }
+80052200 { extern int mohf_uncap_active(void); extern unsigned int mohf_uncap_ticks(void); if (mohf_uncap_active()) { unsigned int t_ = mohf_uncap_ticks(); if (!t_) { ctx->pc = ctx->lr & ~3u; return; } ctx->fpr[1] = (double)t_; } }
+# Sound bank tag reader (SNDI_gettag, info in r3, the read position at 0(r3)): now and then a sound bank is parsed
+# before its data is in place, and the reader walked off the end of RAM one byte at a time (stepping on, through the
+# slow out-of-RAM path) for 2-5 seconds: the game froze. Past the end of RAM there is nothing to read: report the end
+# tag (return 0), so the parse stops at once. MOHF_SNDGUARD=0: as before.
+8015E29C { static int g_ = -1; if (g_ < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_SNDGUARD"); g_ = !(e && e[0] == '0'); } if (g_) { u32 p_ = mem_read32(ctx, ctx->gpr[3]); u32 o_ = (p_ & ~0x40000000u) - 0x80000000u; if (o_ >= ctx->ram_size) { extern void host_sndguard(CPUState*, u32); host_sndguard(ctx, p_); ctx->gpr[3] = 0; ctx->pc = ctx->lr & ~3u; return; } } }
+# Sound bank header parsers (SNDI): note which header each parse starts on, for the guard's log line (host_sndparse).
+8015E3A4 { extern void host_sndparse(CPUState*, int); host_sndparse(ctx, 0); }
+8015F120 { extern void host_sndparse(CPUState*, int); host_sndparse(ctx, 1); }
+# Render-level hooks (native/gx/gx_hle.c): GX library functions done natively. MOHF_GXHLE=0 off, =2 check against the emulated code.
+8012D828 { extern int host_gx_chanctrl(CPUState*); if (host_gx_chanctrl(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012DA08 { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 0); }
+8012D7A4 { extern int host_gx_matcolor(CPUState*); if (host_gx_matcolor(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012D7D8 { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 1); }
+8012D63C { extern int host_gx_ambcolor(CPUState*); if (host_gx_ambcolor(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012D670 { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 2); }
+8012FF1C { extern int host_gx_calldl(CPUState*); if (host_gx_calldl(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012FF80 { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 3); }
+8012E33C { extern int host_gx_e33c(CPUState*); if (host_gx_e33c(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012E404 { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 4); }
+8012F120 { extern int host_gx_f120(CPUState*); if (host_gx_f120(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012F1DC { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 5); }
+8012C3C8 { extern int host_gx_begin(CPUState*); if (host_gx_begin(ctx)) { ctx->pc = ctx->lr & ~3u; return; } }
+8012C4A0 { extern void host_gx_check(CPUState*, int); host_gx_check(ctx, 6); }

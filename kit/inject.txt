@@ -92,3 +92,10 @@
 # double cos(double): argument and result in f1. Set MOHF_NATIVE_MATH=0 to run the game's own versions.
 80143228 { static int dr_nm = -1; if (dr_nm < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATH"); dr_nm = !(e && e[0] == '0'); } if (dr_nm) { ctx->fpr[1] = cos(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; goto return_dispatch_80142E80; } }
 80143790 { static int dr_nm = -1; if (dr_nm < 0) { extern char* getenv(const char*); const char* e = getenv("MOHF_NATIVE_MATH"); dr_nm = !(e && e[0] == '0'); } if (dr_nm) { ctx->fpr[1] = sin(ctx->fpr[1]); ctx->pc = ctx->lr & ~3u; goto return_dispatch_80142E80; } }
+
+# HQ music (mohf_music.c): the stream decoder is handed a block; identify it from its first 32 bytes.
+80168A28 { extern void mohf_music_block(unsigned int, const unsigned int *, unsigned int); unsigned int w_[8] = { mem_read32(ctx, ctx->gpr[4] + 0u), mem_read32(ctx, ctx->gpr[4] + 4u), mem_read32(ctx, ctx->gpr[4] + 8u), mem_read32(ctx, ctx->gpr[4] + 12u), mem_read32(ctx, ctx->gpr[4] + 16u), mem_read32(ctx, ctx->gpr[4] + 20u), mem_read32(ctx, ctx->gpr[4] + 24u), mem_read32(ctx, ctx->gpr[4] + 28u) }; mohf_music_block(ctx->gpr[3], w_, ctx->gpr[6]); }
+# HQ music: the decoder starts on a call (r3 state, r4 -> output pointer).
+80168A60 { extern void mohf_music_dec_begin(unsigned int, unsigned int, unsigned int); mohf_music_dec_begin(ctx->gpr[3], mem_read32(ctx, ctx->gpr[4]), mem_read32(ctx, ctx->gpr[3] + 8u)); }
+# HQ music: the decoder returns r3 samples (r28 state): write the soundtrack over them.
+80168E80 { extern const unsigned int *mohf_music_dec_end(unsigned int, unsigned int, unsigned int *); unsigned int o_ = 0; const unsigned int *h_ = mohf_music_dec_end(ctx->gpr[28], ctx->gpr[3], &o_); if (h_) { for (unsigned int i_ = 0; i_ < ctx->gpr[3]; i_++) mem_write32(ctx, o_ + 4u * i_, h_[i_]); } }

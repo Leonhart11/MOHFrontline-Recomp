@@ -14,6 +14,10 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#ifndef _WIN32
+#include <time.h>
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -33,12 +37,28 @@ static int g_heavy;                  /* scene too heavy to run above 60: use the
 static double g_work_ema = 0.010;    /* seconds of game work per frame (player update .. frame copy) */
 static double g_work_start;
 static int g_work_open;
+static double g_slow_until;          /* the PC could not keep up with uncapped: original 60 Hz pacing until then */
+static unsigned g_spins;             /* frame-cap waits since the last stats line (the PC had time to spare) */
+static int g_spun;                   /* a frame-cap wait since the last time sync */
+static double host_seconds(void);
 static int g_player_seen;            /* CPlayerObject::BeginUpdate ran since the last Wait: we are in a mission */
+/* The native runtime (MOHF_UNCAP_EMU=1): the game's own clock (the emulated time base the hooks pass in) is the frame
+ * clock. The host keeps that clock level with real time itself (it sleeps while the game is ahead, see host_uncap_wait),
+ * so steps, the frame cap and the sound all follow one clock and nothing needs to be skipped or caught up. */
+static int g_emu;
+static uint32_t g_dt_tb, g_flip_tb;
+static void init(void);
+/* the PC settings screen: switch the uncapped frame rate on or off while the game runs */
+void mohf_uncap_set_enabled(int on) { if (g_uncap < 0) init(); g_uncap = on ? 1 : 0; }
+/* the host: this PC can't keep up with uncapped here; the console's 60 Hz pacing for a while */
+void mohf_uncap_slow(double seconds) { g_slow_until = host_seconds() + seconds; }
+void mohf_uncap_set_cap(double fps) { if (fps > 0.0 && fps < 30.0) fps = 30.0; g_min_tb = fps > 0.0 ? (uint32_t)(40500000.0 / fps) : 0u; }
 
 static void init(void)
 {
     const char *e = getenv("MOHF_UNCAP");
     g_uncap = (e && e[0] == '1') ? 1 : 0;
+    { const char *x = getenv("MOHF_UNCAP_EMU"); g_emu = x && x[0] == '1'; }
     double cap = 0.0;
     const char *m = getenv("MOHF_MAX_FPS");
     if (m && m[0]) cap = atof(m);
@@ -59,7 +79,7 @@ int mohf_uncap_enter(uint32_t lr)
     if (g_uncap < 0) init();
     int in_mission = g_player_seen;
     g_player_seen = 0;
-    g_active = g_uncap && in_mission && !g_heavy && (lr == 0x800181C4u || lr == 0x800184B0u || lr == 0x800187C4u || lr == 0x800189C4u);
+    g_active = g_uncap && in_mission && !g_heavy && host_seconds() >= g_slow_until && (lr == 0x800181C4u || lr == 0x800184B0u || lr == 0x800187C4u || lr == 0x800189C4u);
     if (!g_active) { g_have_dt = 0; g_have_flip = 0; }
     return g_active;
 }
@@ -92,7 +112,7 @@ void mohf_uncap_player_tick(void)
  * uncapped when frames take under 12 ms again. */
 void mohf_uncap_frame_end(void)
 {
-    if (g_uncap != 1 || !g_work_open) return;
+    if (g_uncap != 1 || !g_work_open || g_emu) return;
     g_work_open = 0;
     double w = host_seconds() - g_work_start;
     if (w < 0.0 || w > 0.2) return;                  /* a pause or loading: ignore */
@@ -112,13 +132,21 @@ static double host_seconds(void)
     QueryPerformanceCounter(&c);
     return (double)c.QuadPart / (double)f.QuadPart;
 #else
-    return 0.0;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
 #endif
 }
 
 double mohf_uncap_dt(uint32_t tbl)
 {
-    (void)tbl;
+    if (g_emu) {
+        double dt = g_have_dt ? (double)(uint32_t)(tbl - g_dt_tb) / TB_PER_TICK : 1.0;
+        g_dt_tb = tbl; g_have_dt = 1;
+        if (dt < 0.05) dt = 0.05;
+        if (dt > 6.0) dt = 6.0;
+        g_tick_acc += dt; g_ticks = (uint32_t)g_tick_acc; g_tick_acc -= (double)g_ticks;
+        return dt;
+    }
     static double last;
     double now = host_seconds();
     double dt = 1.0;
@@ -145,11 +173,15 @@ uint32_t mohf_uncap_int(int slot, double dt)
 /* CScreen::Flip, before the copy: 1 = keep waiting (too soon for the frame cap). */
 int mohf_uncap_hold(uint32_t tbl)
 {
-    (void)tbl;
     if (!g_active) return 0;
+    if (g_emu) {
+        if (g_min_tb && g_have_flip && (uint32_t)(tbl - g_flip_tb) < g_min_tb) return 1;
+        g_flip_tb = tbl; g_have_flip = 1;
+        return 0;
+    }
     static double last;
     double now = host_seconds();
-    if (g_min_tb && g_have_flip && (now - last) < (double)g_min_tb / 40500000.0) return 1;
+    if (g_min_tb && g_have_flip && (now - last) < (double)g_min_tb / 40500000.0) { g_spins++; g_spun = 1; return 1; }
     last = now; g_have_flip = 1;
     return 0;
 }
@@ -191,6 +223,29 @@ int mohf_get_midcopy(void) { return g_midcopy; }
  * Called once per frame before the frame is shown: returns how many CPU cycles to skip so that emulated
  * time catches up with real time, like the wait loop would have (0 when it is not behind).
  * tbl is the emulated time base (40.5 MHz); MOHF_UNCAP_OC is the emulated CPU clock factor. */
+/* Once-a-second stats for uncapped mode (mohf_uncap.log in the working folder), to find what goes wrong
+ * with the sound from the second mission on. */
+static struct { double t; int calls, active, heavy, resets; double burn, behind_max, ema; } g_st;
+static void stats(double now, int active, double burn_s, double behind, int reset)
+{
+    static FILE *f; static int tried; static double start;
+    if (!tried) { tried = 1; f = fopen("mohf_uncap.log", "w"); start = now;
+        if (f) fprintf(f, "time  frames active heavy  work_ms  catchup_ms behind_max_ms resets\n"); }
+    if (!f) return;
+    if (g_st.t == 0.0) g_st.t = now;
+    g_st.calls++; g_st.active += active; g_st.heavy += g_heavy; g_st.burn += burn_s; g_st.resets += reset;
+    if (behind > g_st.behind_max) g_st.behind_max = behind;
+    if (now - g_st.t >= 1.0) {
+        fprintf(f, "%7.1f %5d %5d %5d %8.2f %10.1f %12.1f %5d\n", now - start, g_st.calls, g_st.active, g_st.heavy,
+                g_work_ema * 1000.0, g_st.burn * 1000.0, g_st.behind_max * 1000.0, g_st.resets);
+        fflush(f);
+        /* A whole second with no frame-cap wait and emulated time slipping more than 20 ms behind: the PC
+         * can't run this scene uncapped. Use the original 60 Hz pacing for 10 s, then try again. */
+        if (g_spins == 0 && (g_st.resets > 0 || g_st.behind_max > 0.02)) { g_slow_until = now + 10.0; fprintf(f, "        too slow for uncapped: 60 Hz for 10 s\n"); }
+        memset(&g_st, 0, sizeof g_st); g_st.t = now; g_spins = 0;
+    }
+}
+
 long long mohf_uncap_timesync(uint32_t tbl)
 {
     static int have;
@@ -199,26 +254,46 @@ long long mohf_uncap_timesync(uint32_t tbl)
     static double emu_tb;            /* emulated time base ticks since t0 */
     static double oc = -1.0;
     static int on = -1;
-    if (on < 0) { const char *e = getenv("MOHF_UNCAP_TIMESYNC"); on = !(e && e[0] == '0'); }
-    if (!on) return 0;
+    if (on < 0) {
+        const char *e = getenv("MOHF_UNCAP_TIMESYNC");
+        on = !(e && e[0] == '0');
+#ifdef _WIN32
+        const char *ini = getenv("MOHF_LAUNCHER_INI");   /* also read here, so no launcher rebuild is needed */
+        if (ini && ini[0] && GetPrivateProfileIntA("Launcher", "UncapTimeSync", 1, ini) == 0) on = 0;
+#endif
+    }
+    if (g_emu) return 0;
+    if (!on) { stats(host_seconds(), g_active, 0, 0, 0); return 0; }
     if (oc < 0.0) {
         const char *e = getenv("MOHF_UNCAP_OC");
         oc = (e && e[0]) ? atof(e) : 1.0;
         if (oc < 0.1 || oc > 8.0) oc = 1.0;
     }
-    if (!g_active) { have = 0; return 0; }
     double now = host_seconds();
-    if (!have) { have = 1; t0 = now; last_tb = tbl; emu_tb = 0.0; return 0; }
+    if (!g_active) { have = 0; stats(now, 0, 0, 0, 0); return 0; }
+    if (!have) { have = 1; t0 = now; last_tb = tbl; emu_tb = 0.0; stats(now, 1, 0, 0, 0); return 0; }
     emu_tb += (double)(uint32_t)(tbl - last_tb);
     last_tb = tbl;
     double behind = (now - t0) - emu_tb / 40500000.0;      /* seconds emulated time is behind */
-    if (behind > 0.05) {                                   /* far behind (a stall, or the PC cannot keep up):
+    int reset = 0;
+    double behind_raw = behind;
+    if (behind > 0.05) {
+        reset = 1;                                   /* far behind (a stall, or the PC cannot keep up):
                                                              let the backlog go instead of catching it up in
                                                              big jumps, which made heavy scenes laggy */
         t0 = now - 0.01; emu_tb = 0.0;
         behind = 0.01;
     }
-    if (behind < 0.0005) return 0;
-    if (behind > 0.016) behind = 0.016;                    /* catch up at most 16 ms per frame */
+    /* Only catch up while waiting for the frame cap, i.e. with time to spare. When the PC is flat out, the
+     * skipped cycles come out of the game's own work, sound streaming included (crackling, "fried" sound);
+     * Dolphin's own speed control then also pushed back, and the two fought for the rest of the session. */
+    int spun = g_spun; g_spun = 0;
+    if (behind < 0.0005 || !spun) { stats(now, 1, 0, behind_raw, reset); return 0; }
+    /* Catch up at most 1 ms at a time. Each catch-up returns to the dispatcher, which runs any interrupt
+     * that came due, so the game's audio interrupts (one every few ms, which feed the sound voices and
+     * stream the music) still run on time. Jumps of up to 16 ms skipped some of them: crackling music
+     * and, after a big jump, "fried" sound. */
+    if (behind > 0.001) behind = 0.001;
+    stats(now, 1, behind, behind_raw, reset);
     return (long long)(behind * 486000000.0 * oc);
 }

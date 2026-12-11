@@ -53,7 +53,7 @@ def main():
               "-DgGMFE69_recomp_EXPORTS",
               "-Igenerated", "-Igx/include", "-Iabi", "-Iobj"] + pgo
 
-    sources = ["mod/module_export.c", "mod/mohf_mouse.c", "mod/mohf_prof.c", "mod/mohf_frame.c", "mod/mohf_settings.c"] + ["gx/src/core/" + c for c in CORE] + \
+    sources = ["mod/module_export.c", "mod/mohf_mouse.c", "mod/mohf_prof.c", "mod/mohf_frame.c", "mod/mohf_settings.c", "mod/mohf_music.c"] + ["gx/src/core/" + c for c in CORE] + \
         sorted(p.replace("\\", "/") for p in glob.glob("generated/chunks/*.c"))
     if len(sources) < 10:
         raise SystemExit("no generated chunks under generated/chunks")
